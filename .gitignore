@@ -8,7 +8,7 @@
 venv/
 .venv/
 .venv_test/
-.sample_app_venv/
+.venv_flask/
 __pycache__/
 *.py[cod]
 
