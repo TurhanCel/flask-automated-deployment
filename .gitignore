@@ -1,0 +1,17 @@
+# Databases & geheimen (NOOIT naar GitHub)
+*.db
+*.sqlite
+*.sqlite3
+.env
+
+# Python virtual environments & cache
+venv/
+.venv/
+.venv_test/
+.sample_app_venv/
+__pycache__/
+*.py[cod]
+
+# Logs & PID-bestanden
+*.log
+*.pid
