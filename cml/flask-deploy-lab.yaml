@@ -1,0 +1,319 @@
+lab:
+  title: flask-automated-deployment
+  description: >-
+    router-1 (IOL) met NAT/static PAT + SW2 + ubuntu-te die bij de eerste boot
+    zelf Docker installeert en flask_app_c (5050) en flask_login_c (5555) uitrolt.
+    Extern: http://10.10.20.210:50505 en https://10.10.20.210:50506
+  notes: |
+    Na import: controleer dat ext-conn-1 op Bridge (System Bridge / bridge0) staat
+    en ext-conn-2 op NAT, en start dan alle nodes. ubuntu-te is na ca. 5-10 min klaar.
+    Voortgang op ubuntu-te: sudo tail -f /var/log/lab-provision.log
+  version: 0.2.2
+
+nodes:
+  - id: n0
+    label: ext-conn-1
+    node_definition: external_connector
+    x: -400
+    y: -200
+    configuration: bridge0
+    tags: []
+    interfaces:
+      - id: i0
+        label: port
+        slot: 0
+        type: physical
+
+  - id: n1
+    label: ext-conn-2
+    node_definition: external_connector
+    x: 400
+    y: -200
+    configuration: virbr0
+    tags: []
+    interfaces:
+      - id: i0
+        label: port
+        slot: 0
+        type: physical
+
+  - id: n2
+    label: router-1
+    node_definition: iol-xe
+    x: 0
+    y: -200
+    tags: []
+    configuration: |
+      hostname router-1
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description EXTERNAL - BRIDGE SANDBOX
+       ip address 10.10.20.210 255.255.255.0
+       ip nat outside
+       no shutdown
+      !
+      interface Ethernet0/1
+       description INTERNAL - LAB LAN
+       ip address 10.123.0.1 255.255.255.0
+       ip nat inside
+       no shutdown
+      !
+      interface Ethernet0/2
+       description EXTERNAL - INTERNET NAT
+       ip address dhcp
+       ip nat outside
+       no shutdown
+      !
+      access-list 1 permit 10.123.0.0 0.0.0.255
+      !
+      ! PAT per uitgaande interface: internet via E0/2, sandbox/VPN via E0/0
+      route-map NAT_INTERNET permit 10
+       match ip address 1
+       match interface Ethernet0/2
+      !
+      route-map NAT_SANDBOX permit 10
+       match ip address 1
+       match interface Ethernet0/0
+      !
+      ip nat inside source route-map NAT_INTERNET interface Ethernet0/2 overload
+      ip nat inside source route-map NAT_SANDBOX interface Ethernet0/0 overload
+      !
+      ! Static PAT naar ubuntu-te
+      ip nat inside source static tcp 10.123.0.254 22 interface Ethernet0/0 2222
+      ip nat inside source static tcp 10.123.0.254 80 interface Ethernet0/0 8080
+      ip nat inside source static tcp 10.123.0.254 443 interface Ethernet0/0 8443
+      ip nat inside source static tcp 10.123.0.254 5050 interface Ethernet0/0 50505
+      ip nat inside source static tcp 10.123.0.254 5555 interface Ethernet0/0 50506
+      ip nat inside source static tcp 10.123.0.254 5556 interface Ethernet0/0 50507
+      !
+      ! Retourroutes voor AnyConnect VPN-clients via de sandbox-gateway
+      ip route 172.16.0.0 255.240.0.0 10.10.20.254
+      ip route 192.168.0.0 255.255.0.0 10.10.20.254
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+    interfaces:
+      - id: i0
+        label: Ethernet0/0
+        slot: 0
+        type: physical
+      - id: i1
+        label: Ethernet0/1
+        slot: 1
+        type: physical
+      - id: i2
+        label: Ethernet0/2
+        slot: 2
+        type: physical
+      - id: i3
+        label: Ethernet0/3
+        slot: 3
+        type: physical
+
+  - id: n3
+    label: SW2
+    node_definition: ioll2-xe
+    x: 0
+    y: 0
+    tags: []
+    configuration: |
+      hostname SW2
+      no ip domain lookup
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+    interfaces:
+      - id: i0
+        label: Ethernet0/0
+        slot: 0
+        type: physical
+      - id: i1
+        label: Ethernet0/1
+        slot: 1
+        type: physical
+      - id: i2
+        label: Ethernet0/2
+        slot: 2
+        type: physical
+      - id: i3
+        label: Ethernet0/3
+        slot: 3
+        type: physical
+
+  - id: n4
+    label: server-1
+    node_definition: server
+    x: -300
+    y: 200
+    tags: []
+    interfaces:
+      - id: i0
+        label: eth0
+        slot: 0
+        type: physical
+
+  - id: n5
+    label: client-1
+    node_definition: desktop
+    x: 0
+    y: 200
+    tags: []
+    interfaces:
+      - id: i0
+        label: eth0
+        slot: 0
+        type: physical
+
+  - id: n6
+    label: ubuntu-te
+    node_definition: ubuntu
+    x: 300
+    y: 200
+    tags: []
+    configuration: |
+      #cloud-config
+      hostname: ubuntu-te
+      manage_etc_hosts: true
+      system_info:
+        default_user:
+          name: cisco
+      password: cisco
+      chpasswd: { expire: false }
+      ssh_pwauth: true
+
+      write_files:
+        # Blijvend statisch IP (overleeft een reboot, in tegenstelling tot 'ip addr')
+        - path: /etc/netplan/60-lab.yaml
+          permissions: '0600'
+          content: |
+            network:
+              version: 2
+              ethernets:
+                ens2:
+                  dhcp4: false
+                  addresses: [10.123.0.254/24]
+                  routes:
+                    - to: default
+                      via: 10.123.0.1
+                  nameservers:
+                    addresses: [192.168.255.1, 8.8.8.8]
+
+        - path: /usr/local/sbin/lab-provision.sh
+          permissions: '0755'
+          content: |
+            #!/usr/bin/env bash
+            # Eenmalige provisioning bij de eerste boot. Log: /var/log/lab-provision.log
+            exec >>/var/log/lab-provision.log 2>&1
+            set -u
+            REPO=https://github.com/TurhanCel/flask-automated-deployment.git
+            D=/home/cisco/flask_deploy
+            export DEBIAN_FRONTEND=noninteractive GIT_TERMINAL_PROMPT=0
+
+            # Herhaal een commando tot het lukt (max ~10 min): router en internet
+            # kunnen later opkomen dan ubuntu-te.
+            retry() {
+              local n=0
+              until "$@"; do
+                n=$((n+1))
+                if [ "$n" -ge 60 ]; then echo "OPGEGEVEN: $*"; return 1; fi
+                echo "poging $n mislukt: $* (opnieuw over 10s)"
+                sleep 10
+              done
+            }
+
+            echo "=== start $(date) ==="
+            netplan apply
+            ufw disable || true
+            retry ping -c1 -W2 10.123.0.1 || exit 1
+            retry getent hosts github.com || exit 1
+
+            retry apt-get update -y || exit 1
+            retry apt-get install -y docker.io git curl || exit 1
+            systemctl enable --now docker
+            usermod -aG docker cisco
+
+            rm -rf "$D/repo"
+            mkdir -p "$D"
+            retry git clone --depth 1 "$REPO" "$D/repo" || exit 1
+            sed -i 's/port=5555/port=5050/g' "$D/repo/flask_app/flask_app.py"
+
+            cat > "$D/repo/flask_app/Dockerfile" <<'DF'
+            FROM python:3.12-slim
+            WORKDIR /app
+            RUN pip install --no-cache-dir flask pyopenssl
+            COPY . .
+            EXPOSE 5050
+            CMD ["python", "flask_app.py"]
+            DF
+
+            cat > "$D/repo/flask_app_login/Dockerfile" <<'DF'
+            FROM python:3.12-slim
+            WORKDIR /app
+            RUN pip install --no-cache-dir flask pyopenssl
+            COPY . .
+            EXPOSE 5555
+            CMD ["python", "flask_app_login.py"]
+            DF
+            chown -R cisco:cisco "$D"
+
+            retry docker build -t flask-app-img "$D/repo/flask_app" || exit 1
+            retry docker build -t flask-login-img "$D/repo/flask_app_login" || exit 1
+            docker rm -f flask_app_c flask_login_c 2>/dev/null || true
+            # --restart unless-stopped: containers komen vanzelf terug na een reboot
+            docker run -d --restart unless-stopped --name flask_app_c -p 5050:5050 flask-app-img
+            docker run -d --restart unless-stopped --name flask_login_c -p 5555:5555 flask-login-img
+            docker container ls
+            echo "=== klaar $(date) ==="
+
+      runcmd:
+        - [bash, /usr/local/sbin/lab-provision.sh]
+    interfaces:
+      - id: i0
+        label: ens2
+        slot: 0
+        type: physical
+
+links:
+  - id: l0
+    n1: n0
+    i1: i0
+    n2: n2
+    i2: i0
+    label: ext-conn-1 <-> router-1 E0/0
+  - id: l1
+    n1: n1
+    i1: i0
+    n2: n2
+    i2: i2
+    label: ext-conn-2 <-> router-1 E0/2
+  - id: l2
+    n1: n2
+    i1: i1
+    n2: n3
+    i2: i0
+    label: router-1 E0/1 <-> SW2 E0/0
+  - id: l3
+    n1: n3
+    i1: i1
+    n2: n4
+    i2: i0
+    label: SW2 E0/1 <-> server-1
+  - id: l4
+    n1: n3
+    i1: i2
+    n2: n5
+    i2: i0
+    label: SW2 E0/2 <-> client-1
+  - id: l5
+    n1: n3
+    i1: i3
+    n2: n6
+    i2: i0
+    label: SW2 E0/3 <-> ubuntu-te

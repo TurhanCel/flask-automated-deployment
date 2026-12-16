@@ -11,3 +11,17 @@ Geautomatiseerde deployment van twee Flask-applicaties (`flask_app` en `flask_ap
    ```bash
    python3 -m venv .venv_flask
    source .venv_flask/bin/activate
+   ```
+
+## CML-lab (volledig herbouwen na een sandbox-wipe)
+`cml/flask-deploy-lab.yaml` bevat de hele CML-topologie inclusief configs:
+router-1 (IOL, NAT + static PAT + VPN-retourroutes), SW2 en ubuntu-te
+(cloud-init: vast IP via netplan, Docker, beide containers met `--restart unless-stopped`).
+
+1. CML → **Import Lab** → kies `cml/flask-deploy-lab.yaml`.
+2. Controleer: `ext-conn-1` = Bridge, `ext-conn-2` = NAT.
+3. **Start Lab** en wacht 5–10 minuten.
+4. Test: `curl -i http://10.10.20.210:50505` en `curl -ik https://10.10.20.210:50506`.
+
+Voortgang op ubuntu-te: `sudo tail -f /var/log/lab-provision.log`.
+Deze repo moet **publiek** zijn, anders kan ubuntu-te hem niet klonen.
